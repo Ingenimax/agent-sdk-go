@@ -27,20 +27,69 @@ func NewResponseFormat(v interface{}) *interfaces.ResponseFormat {
 	}
 }
 
-func getJSONSchema(t reflect.Type) map[string]any {
-	properties := make(map[string]any)
+// jsonField is a struct field that encoding/json encodes, with the name it is
+// encoded under.
+type jsonField struct {
+	reflect.StructField
+	name     string
+	promoted bool
+}
+
+// jsonFields lists the fields of t the way encoding/json sees them: unexported
+// fields and fields tagged json:"-" are left out, and the fields of an embedded
+// struct without a JSON name are promoted into t. A field declared on t wins
+// over a promoted field with the same name.
+func jsonFields(t reflect.Type) []jsonField {
+	var all []jsonField
+	declared := make(map[string]bool)
 	for i := 0; i < t.NumField(); i++ {
 		field := t.Field(i)
-		jsonTag := strings.Split(field.Tag.Get("json"), ",")[0]
-		if jsonTag == "-" {
-			// Field is explicitly excluded from JSON; skip it so it
-			// doesn't surface in the generated schema as a "-" property
-			// (#300).
+		name := strings.Split(field.Tag.Get("json"), ",")[0]
+		if name == "-" {
 			continue
 		}
-		if jsonTag == "" {
-			jsonTag = field.Name
+		if field.Anonymous {
+			embedded := field.Type
+			if embedded.Kind() == reflect.Pointer {
+				embedded = embedded.Elem()
+			}
+			if embedded.Kind() == reflect.Struct {
+				if name == "" {
+					for _, f := range jsonFields(embedded) {
+						f.promoted = true
+						all = append(all, f)
+					}
+					continue
+				}
+			} else if !field.IsExported() {
+				continue
+			}
+		} else if !field.IsExported() {
+			continue
 		}
+		if name == "" {
+			name = field.Name
+		}
+		declared[name] = true
+		all = append(all, jsonField{StructField: field, name: name})
+	}
+
+	fields := all[:0]
+	seen := make(map[string]bool)
+	for _, f := range all {
+		if seen[f.name] || (f.promoted && declared[f.name]) {
+			continue
+		}
+		seen[f.name] = true
+		fields = append(fields, f)
+	}
+	return fields
+}
+
+func getJSONSchema(t reflect.Type) map[string]any {
+	properties := make(map[string]any)
+	for _, field := range jsonFields(t) {
+		jsonTag := field.name
 
 		fieldType := field.Type
 		// Handle pointer types by getting the underlying element type
@@ -140,18 +189,9 @@ func getJSONType(t reflect.Type) string {
 
 func getRequiredFields(t reflect.Type) []string {
 	var required []string
-	for i := 0; i < t.NumField(); i++ {
-		field := t.Field(i)
+	for _, field := range jsonFields(t) {
 		if !strings.Contains(field.Tag.Get("json"), "omitempty") {
-			jsonTag := strings.Split(field.Tag.Get("json"), ",")[0]
-			if jsonTag == "-" {
-				// Excluded from JSON entirely; must not be required.
-				continue
-			}
-			if jsonTag == "" {
-				jsonTag = field.Name
-			}
-			required = append(required, jsonTag)
+			required = append(required, field.name)
 		}
 	}
 	// Ensure we return an empty array instead of nil
