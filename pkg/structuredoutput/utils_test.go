@@ -61,13 +61,13 @@ type audit struct {
 	Note      string `json:"note,omitempty"`
 }
 
-type source struct {
+type Source struct {
 	URL string `json:"url"`
 }
 
 type report struct {
 	audit
-	*source
+	*Source
 	Title    string `json:"title"`
 	Note     string `json:"note"`
 	internal string
