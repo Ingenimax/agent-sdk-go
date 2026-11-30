@@ -56,6 +56,39 @@ func TestNewResponseFormat(t *testing.T) {
 	}
 }
 
+type audit struct {
+	CreatedBy string `json:"created_by" description:"Author"`
+	Note      string `json:"note,omitempty"`
+}
+
+type Source struct {
+	URL string `json:"url"`
+}
+
+type report struct {
+	audit
+	*Source
+	Title    string `json:"title"`
+	Note     string `json:"note"`
+	internal string
+}
+
+// encoding/json promotes the fields of untagged embedded structs and skips
+// unexported fields, so the schema has to describe the same flat object.
+func TestNewResponseFormatFollowsEncodingJSONFields(t *testing.T) {
+	rf := NewResponseFormat(report{internal: "not encoded"})
+
+	props, ok := rf.Schema["properties"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, map[string]any{
+		"created_by": map[string]any{"type": "string", "description": "Author"},
+		"url":        map[string]any{"type": "string", "description": ""},
+		"title":      map[string]any{"type": "string", "description": ""},
+		"note":       map[string]any{"type": "string", "description": ""},
+	}, props)
+	assert.Equal(t, []string{"created_by", "url", "title", "note"}, rf.Schema["required"])
+}
+
 func TestNewResponseFormatProperties(t *testing.T) {
 	props, ok := NewResponseFormat(person{}).Schema["properties"].(map[string]any)
 	require.True(t, ok)
