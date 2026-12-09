@@ -270,6 +270,23 @@ myAgent, err := agent.NewAgent(
 response, err := myAgent.Run(ctx, "Read the README.md file, update it based on recent commits, and post a summary to Slack")
 ```
 
+### 6. Floo: Production Web Apps
+
+[Floo](https://getfloo.com/docs/guides/mcp) lets you build and run production web apps with your agent: hosting, Postgres, auth, scheduled jobs and storage, managed through MCP. Its MCP server is remote (Streamable HTTP) and authenticates with a Floo API key, sent as an `Authorization: Bearer` header. The SDK sends the config's `token` field that way via `AddHTTPServerWithAuth`.
+
+```bash
+export FLOO_KEY="your-floo-api-key"
+```
+
+Load the ready-made config in [`cmd/agent-cli/examples/floo_mcp_server.json`](../cmd/agent-cli/examples/floo_mcp_server.json) (replace `${FLOO_KEY}` with the value of the `FLOO_KEY` environment variable), or add the server in code:
+
+```go
+builder := mcp.NewBuilder().
+    AddHTTPServerWithAuth("floo", "https://api.getfloo.com/mcp", os.Getenv("FLOO_KEY"))
+```
+
+The agent can then use Floo tools such as `list_orgs`, `list_apps`, `create_app`, `plan_deploy`, `list_deploys`, `get_logs` and `set_env_var` to ship and run an app in production.
+
 ## Error Handling
 
 The SDK provides structured error handling with detailed error classification:
