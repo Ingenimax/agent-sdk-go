@@ -12,6 +12,7 @@ import (
 
 	"google.golang.org/genai"
 
+	"github.com/Ingenimax/agent-sdk-go/pkg/checkpoint"
 	"github.com/Ingenimax/agent-sdk-go/pkg/executionplan"
 	"github.com/Ingenimax/agent-sdk-go/pkg/grpc/client"
 	"github.com/Ingenimax/agent-sdk-go/pkg/interfaces"
@@ -76,6 +77,8 @@ type Agent struct {
 	planGenerator        *executionplan.Generator // Generator for execution plans
 	toolPipeline         []ToolDecorator          // Ordered per-tool decorators; see decorateTools
 	planExecutor         *executionplan.Executor  // Executor for execution plans
+	checkpointStore      checkpoint.Store         // Optional store for failure-recovery checkpoints
+	checkpointAutoDelete bool                     // Delete checkpoint when run finishes successfully
 	generatedAgentConfig *AgentConfig
 	generatedTaskConfigs TaskConfigs
 	responseFormat       *interfaces.ResponseFormat // Response format for the agent
@@ -1401,6 +1404,11 @@ func (a *Agent) handlePlanAction(ctx context.Context, taskID, action, input stri
 
 // approvePlan approves and executes a plan
 func (a *Agent) approvePlan(ctx context.Context, plan *executionplan.ExecutionPlan) (string, error) {
+	ctx, _, err := a.beginCheckpoint(ctx)
+	if err != nil {
+		return "", err
+	}
+
 	plan.UserApproved = true
 	plan.Status = executionplan.StatusApproved
 

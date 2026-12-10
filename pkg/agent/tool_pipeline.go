@@ -58,6 +58,7 @@ func UnwrapTool(t interfaces.Tool) interfaces.Tool {
 // sees it, or usage accounting reports work that never ran.
 func (a *Agent) decorateTools(toolSet []interfaces.Tool, tracker *usageTracker) []interfaces.Tool {
 	decorated := wrapToolsWithTracker(toolSet, tracker)
+	decorated = a.wrapToolsWithCheckpoint(decorated)
 
 	for _, decorate := range a.toolPipeline {
 		if decorate == nil {

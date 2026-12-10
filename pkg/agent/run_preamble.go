@@ -57,9 +57,22 @@ func (a *Agent) beginRun(ctx context.Context, content *interfaces.Content) (cont
 		return ctx, nil, err
 	}
 
+	ctx, resumed, err := a.beginCheckpoint(ctx)
+	if err != nil {
+		return ctx, nil, err
+	}
+
 	if a.memory != nil {
-		if err := a.memory.AddMessage(ctx, userMessage(content)); err != nil {
-			return ctx, nil, fmt.Errorf("failed to add user message to memory: %w", err)
+		addUserMsg := true
+		if resumed {
+			if msgs, memErr := a.memory.GetMessages(ctx); memErr == nil && len(msgs) > 0 {
+				addUserMsg = false
+			}
+		}
+		if addUserMsg {
+			if err := a.memory.AddMessage(ctx, userMessage(content)); err != nil {
+				return ctx, nil, fmt.Errorf("failed to add user message to memory: %w", err)
+			}
 		}
 	}
 
@@ -125,6 +138,10 @@ func (a *Agent) finishRun(ctx context.Context, response string) (string, error) 
 		}); err != nil {
 			return "", fmt.Errorf("failed to add agent message to memory: %w", err)
 		}
+	}
+
+	if err := a.completeCheckpoint(ctx); err != nil {
+		return "", err
 	}
 
 	return response, nil
