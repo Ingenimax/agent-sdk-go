@@ -15,6 +15,7 @@ import (
 	"github.com/Ingenimax/agent-sdk-go/pkg/interfaces"
 	"github.com/Ingenimax/agent-sdk-go/pkg/multitenancy"
 	"github.com/Ingenimax/agent-sdk-go/pkg/tools/keenable"
+	"github.com/Ingenimax/agent-sdk-go/pkg/tools/websearch"
 )
 
 var _ interfaces.Tool = (*keenable.Tool)(nil)
@@ -224,4 +225,99 @@ func TestLive(t *testing.T) {
 		t.Fatalf("unexpected output:\n%s", out)
 	}
 	t.Log(out)
+}
+
+// rawBodies serves sampleResponse and records the exact bytes of each request body.
+func rawBodies(t *testing.T) (*httptest.Server, *[]string) {
+	t.Helper()
+	var bodies []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(raw))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(sampleResponse))
+	}))
+	return server, &bodies
+}
+
+func TestObjectiveIsSentOnlyWhenNotBlank(t *testing.T) {
+	server, bodies := rawBodies(t)
+	defer server.Close()
+	tool := keenable.New("", keenable.WithBaseURL(server.URL))
+
+	// Distinct queries so the tool's result cache does not answer any of them.
+	inputs := []string{
+		`{"query":"q0","num_results":3}`,
+		`{"query":"q1","num_results":3,"objective":"   "}`,
+		`{"query":"q2","num_results":3,"objective":7}`,
+		`{"query":"q3","num_results":3,"objective":"  Checking a dosage claim for a review.  "}`,
+		`{"query":"q4","num_results":3,"objective":"` + strings.Repeat("z", 1500) + `"}`,
+		`{"query":"q5","num_results":3,"objective":"` + strings.Repeat("é", 1500) + `"}`,
+	}
+	for _, in := range inputs {
+		if _, err := tool.Run(context.Background(), in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(*bodies) != len(inputs) {
+		t.Fatalf("requests = %d, want %d", len(*bodies), len(inputs))
+	}
+
+	// Without a usable objective the body is exactly what it was before the field existed.
+	for i := 0; i < 3; i++ {
+		want := `{"query":"q` + string(rune('0'+i)) + `","max_results":3}`
+		if (*bodies)[i] != want {
+			t.Errorf("body %d = %s, want %s", i, (*bodies)[i], want)
+		}
+	}
+	var got map[string]interface{}
+	_ = json.Unmarshal([]byte((*bodies)[3]), &got)
+	if got["objective"] != "Checking a dosage claim for a review." {
+		t.Errorf("objective = %v", got["objective"])
+	}
+	_ = json.Unmarshal([]byte((*bodies)[4]), &got)
+	if s, _ := got["objective"].(string); s != strings.Repeat("z", 1000) {
+		t.Errorf("long objective has %d chars, want 1000", len(s))
+	}
+	_ = json.Unmarshal([]byte((*bodies)[5]), &got)
+	if s, _ := got["objective"].(string); utf8.RuneCountInString(s) != 1000 || !utf8.ValidString(s) {
+		t.Errorf("multibyte objective has %d runes (valid=%v), want 1000", utf8.RuneCountInString(s), utf8.ValidString(s))
+	}
+}
+
+func TestObjectiveDistinguishesCachedSearches(t *testing.T) {
+	server, bodies := rawBodies(t)
+	defer server.Close()
+	tool := keenable.New("", keenable.WithBaseURL(server.URL))
+
+	for _, in := range []string{
+		`{"query":"q"}`,
+		`{"query":"q"}`,
+		`{"query":"q","objective":"first goal"}`,
+		`{"query":"q","objective":"first goal"}`,
+		`{"query":"q","objective":"second goal"}`,
+	} {
+		if _, err := tool.Run(context.Background(), in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(*bodies) != 3 {
+		t.Errorf("requests = %d, want 3 (repeats of the same query and objective are cached)", len(*bodies))
+	}
+}
+
+func TestObjectiveIsOnlyOnTheKeenableTool(t *testing.T) {
+	if _, ok := keenable.New("").Parameters()["objective"]; !ok {
+		t.Fatal("keenable tool does not declare objective")
+	}
+	if spec := keenable.New("").Parameters()["objective"]; spec.Required || spec.Type != "string" {
+		t.Errorf("objective spec = %+v, want optional string", spec)
+	}
+	params := websearch.New("key", "engine").Parameters()
+	if _, ok := params["objective"]; ok {
+		t.Error("websearch tool must not declare objective")
+	}
+	if len(params) != 2 {
+		t.Errorf("websearch tool has %d parameters, want 2 (query, num_results)", len(params))
+	}
 }
