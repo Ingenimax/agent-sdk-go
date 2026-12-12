@@ -10,7 +10,8 @@
 // It is a drop-in alternative to the Google Custom Search based websearch tool:
 // it uses the same tool name ("web_search"), the same parameters (query,
 // num_results) and the same plain-text result format, so register one or the
-// other.
+// other. It also accepts an optional objective, which the websearch tool does
+// not have; callers that do not pass it see no difference.
 package keenable
 
 import (
@@ -33,6 +34,8 @@ const (
 
 	defaultNumResults = 5
 	maxNumResults     = 50
+	// maxObjectiveRunes is the longest objective Keenable accepts; longer text is cut.
+	maxObjectiveRunes = 1000
 	maxResponseBytes  = 4 << 20
 	cacheTTL          = time.Hour
 
@@ -134,12 +137,30 @@ func (t *Tool) Parameters() map[string]interfaces.ParameterSpec {
 			Required:    false,
 			Default:     defaultNumResults,
 		},
+		"objective": {
+			Type:        "string",
+			Description: "Strongly encouraged: always fill this in. Write 2-3 natural sentences, with no field labels and no line breaks, that cover: the facts, figures, dates or names a useful page would state (only ones you actually know; never guess); task context the query does not state (who, where, when, eligibility, date window); which kinds of sources count or must be excluded; what is already established from earlier steps; and what is still unknown. Do not paste the conversation. At most 1,000 characters.",
+			Required:    false,
+		},
 	}
 }
 
 type searchRequest struct {
 	Query      string `json:"query"`
 	MaxResults int    `json:"max_results"`
+	// Objective is sent only when the caller supplied a non-blank one.
+	Objective string `json:"objective,omitempty"`
+}
+
+// objectiveFrom returns the trimmed objective, cut to maxObjectiveRunes, or ""
+// when it is missing, blank or not a string.
+func objectiveFrom(params map[string]interface{}) string {
+	objective, _ := params["objective"].(string)
+	objective = strings.TrimSpace(objective)
+	if r := []rune(objective); len(r) > maxObjectiveRunes {
+		objective = strings.TrimSpace(string(r[:maxObjectiveRunes]))
+	}
+	return objective
 }
 
 type searchResponse struct {
@@ -151,8 +172,8 @@ type searchResponse struct {
 	} `json:"results"`
 }
 
-// Run executes a search. input is either JSON ({"query": ..., "num_results": N})
-// or a plain query string.
+// Run executes a search. input is either JSON ({"query": ..., "num_results": N,
+// "objective": ...}) or a plain query string. objective is optional.
 func (t *Tool) Run(ctx context.Context, input string) (string, error) {
 	var params map[string]interface{}
 	if err := json.Unmarshal([]byte(input), &params); err != nil {
@@ -176,12 +197,17 @@ func (t *Tool) Run(ctx context.Context, input string) (string, error) {
 		numResults = maxNumResults
 	}
 
+	objective := objectiveFrom(params)
+
 	cacheKey := fmt.Sprintf("%d\x00%s", numResults, query)
+	if objective != "" {
+		cacheKey += "\x00" + objective
+	}
 	if result, ok := t.cached(cacheKey); ok {
 		return result, nil
 	}
 
-	body, err := json.Marshal(searchRequest{Query: query, MaxResults: numResults})
+	body, err := json.Marshal(searchRequest{Query: query, MaxResults: numResults, Objective: objective})
 	if err != nil {
 		return "", fmt.Errorf("failed to encode request: %w", err)
 	}
