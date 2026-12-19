@@ -63,11 +63,7 @@ func (c *AnthropicClient) GenerateStream(
 
 	// Create request with streaming enabled
 	// Note: MaxTokens must be greater than reasoning budget_tokens
-	maxTokens := 2048 // default
-	if params.LLMConfig != nil && params.LLMConfig.EnableReasoning && params.LLMConfig.ReasoningBudget > 0 {
-		// Ensure max_tokens > budget_tokens for reasoning
-		maxTokens = params.LLMConfig.ReasoningBudget + 4000 // Add buffer for actual response
-	}
+	maxTokens := resolveMaxTokens(params.LLMConfig)
 
 	req := CompletionRequest{
 		Model:       c.Model,
@@ -440,11 +436,7 @@ func (c *AnthropicClient) executeStreamingWithTools(
 	}
 
 	// Create base request configuration
-	maxTokens := 2048 // default
-	if params.LLMConfig != nil && params.LLMConfig.EnableReasoning && params.LLMConfig.ReasoningBudget > 0 {
-		// Ensure max_tokens > budget_tokens for reasoning
-		maxTokens = params.LLMConfig.ReasoningBudget + 4000 // Add buffer for actual response
-	}
+	maxTokens := resolveMaxTokens(params.LLMConfig)
 
 	gotCompleteResponse := false
 	finalIterationCount := 0 // Track total iterations for logging after loop
